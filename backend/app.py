@@ -16,8 +16,9 @@ app = Flask(__name__)
 CORS(app)
 
 # Configuration
-UPLOAD_FOLDER = 'uploads'
-GENERATED_FOLDER = 'generated'
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
+GENERATED_FOLDER = os.path.join(BASE_DIR, 'generated')
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(GENERATED_FOLDER, exist_ok=True)
 
@@ -54,7 +55,7 @@ if USE_LOCAL_MODEL:
             requires_safety_checker=False
         )
         
-        # Move to GPU
+        # Keep the currently active pipeline on GPU and move the inactive one to CPU explicitly.
         pipe = pipe.to(device)
         
         if device == "cuda":
@@ -64,14 +65,6 @@ if USE_LOCAL_MODEL:
                 print("xFormers memory efficient attention enabled")
             except:
                 print("xFormers not available, using standard attention")
-            
-            # Enable model CPU offload for 6GB VRAM
-            try:
-                pipe.enable_model_cpu_offload()
-                print("Model CPU offload enabled (saves VRAM)")
-            except:
-                pipe = pipe.to(device)
-                print("CPU offload not available")
             
             # Enable attention slicing (reduces memory usage)
             try:
@@ -103,6 +96,8 @@ else:
 
 THREE_D_MODEL_ID = MODEL_ID
 LAYOUT_MODEL_ID = os.environ.get("LAYOUT_MODEL_ID", "runwayml/stable-diffusion-v1-5")
+DEFAULT_FLOORPLAN_LORA_DIR = os.path.join(BASE_DIR, "loras")
+DEFAULT_FLOORPLAN_LORA_WEIGHT_NAME = "floorplan.safetensors"
 FLOORPLAN_LORA_ID = os.environ.get("FLOORPLAN_LORA_ID")
 FLOORPLAN_LORA_WEIGHT_NAME = os.environ.get("FLOORPLAN_LORA_WEIGHT_NAME")
 LAYOUT_IMAGE_SIZE = int(os.environ.get("LAYOUT_IMAGE_SIZE", 512))
@@ -117,7 +112,7 @@ CUBI700_DATASET_HINT = {
 }
 
 LAYOUT_STYLE_TOKENS = (
-    "(floor-plane, 2D architectural floor plan, top-down view, blueprint style, professional CAD drawing, "
+    "(2D architectural floor plan, top-down view, blueprint style, professional CAD drawing, "
     "high contrast, sharp lines, detailed furniture layout, vector graphics, black and white)"
 )
 LAYOUT_NEGATIVE_PROMPT = (
@@ -142,6 +137,12 @@ inference_lock = threading.Lock()
 
 def get_model_dtype():
     return torch.float16 if device == "cuda" else torch.float32
+
+
+def clear_cuda_cache():
+    if torch.cuda.is_available():
+        gc.collect()
+        torch.cuda.empty_cache()
 
 
 def optimize_pipeline(pipeline, pipeline_name):
@@ -186,19 +187,43 @@ def activate_pipeline(target_name):
     if target_name == "layout":
         if design_pipe is not None:
             move_pipeline(design_pipe, "cpu")
-        gc.collect()
-        torch.cuda.empty_cache()
+        clear_cuda_cache()
         if layout_pipe is not None:
             move_pipeline(layout_pipe, device)
     elif target_name == "design":
         if layout_pipe is not None:
             move_pipeline(layout_pipe, "cpu")
-        gc.collect()
-        torch.cuda.empty_cache()
+        clear_cuda_cache()
         if design_pipe is not None:
             move_pipeline(design_pipe, device)
 
     active_pipeline_name = target_name
+
+
+def resolve_floorplan_lora():
+    source = FLOORPLAN_LORA_ID
+    weight_name = FLOORPLAN_LORA_WEIGHT_NAME
+
+    if not source:
+        default_weight_path = os.path.join(DEFAULT_FLOORPLAN_LORA_DIR, DEFAULT_FLOORPLAN_LORA_WEIGHT_NAME)
+        if os.path.exists(default_weight_path):
+            return DEFAULT_FLOORPLAN_LORA_DIR, DEFAULT_FLOORPLAN_LORA_WEIGHT_NAME
+        return None, None
+
+    if not os.path.isabs(source) and os.path.exists(os.path.join(BASE_DIR, source)):
+        source = os.path.join(BASE_DIR, source)
+
+    if os.path.isfile(source):
+        return os.path.dirname(source), os.path.basename(source)
+
+    if os.path.isdir(source):
+        if not weight_name:
+            default_weight_path = os.path.join(source, DEFAULT_FLOORPLAN_LORA_WEIGHT_NAME)
+            if os.path.exists(default_weight_path):
+                weight_name = DEFAULT_FLOORPLAN_LORA_WEIGHT_NAME
+        return source, weight_name
+
+    return source, weight_name
 
 
 def load_layout_pipeline():
@@ -223,16 +248,17 @@ def load_layout_pipeline():
     else:
         layout_pipe = layout_pipe.to(device)
 
-    if FLOORPLAN_LORA_ID:
+    floorplan_lora_source, floorplan_lora_weight_name = resolve_floorplan_lora()
+    if floorplan_lora_source:
         lora_kwargs = {}
-        if FLOORPLAN_LORA_WEIGHT_NAME:
-            lora_kwargs["weight_name"] = FLOORPLAN_LORA_WEIGHT_NAME
+        if floorplan_lora_weight_name:
+            lora_kwargs["weight_name"] = floorplan_lora_weight_name
 
-        layout_pipe.load_lora_weights(FLOORPLAN_LORA_ID, **lora_kwargs)
+        layout_pipe.load_lora_weights(floorplan_lora_source, **lora_kwargs)
         layout_lora_loaded = True
-        print(f"Floor plan LoRA loaded from {FLOORPLAN_LORA_ID}")
+        print(f"Floor plan LoRA loaded from {floorplan_lora_source}")
     else:
-        print("Floor plan LoRA not configured. Set FLOORPLAN_LORA_ID to improve 2D outputs.")
+        print("Floor plan LoRA not configured. Set FLOORPLAN_LORA_ID or add backend/loras/floorplan.safetensors.")
 
     return layout_pipe
 

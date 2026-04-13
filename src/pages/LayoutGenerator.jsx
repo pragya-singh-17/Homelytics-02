@@ -23,6 +23,7 @@ export default function LayoutGenerator() {
     setIsGenerating(true)
     setError('')
     setLayouts([])
+    setPromptUsed('')
 
     try {
       const response = await axios.post(BACKEND_URL, {
@@ -173,7 +174,7 @@ export default function LayoutGenerator() {
               <div>
                 <h2 className="text-2xl font-bold text-slate-900">Generated Options</h2>
                 <p className="text-sm text-slate-500">
-                  {/* The API returns four PNG layouts as base64 strings and each card can be downloaded directly. */}
+                  {isGenerating ? 'Drafting four variations now...' : 'The API returns four PNG layouts that can be downloaded individually.'}
                 </p>
               </div>
               {promptUsed && (
@@ -183,7 +184,35 @@ export default function LayoutGenerator() {
               )}
             </div>
 
-            {layouts.length === 0 ? (
+            {isGenerating ? (
+              <div className="grid gap-5 md:grid-cols-2">
+                {[0, 1, 2, 3].map((slot) => (
+                  <motion.div
+                    key={slot}
+                    initial={{ opacity: 0, y: 18 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.35, delay: slot * 0.06 }}
+                    className="overflow-hidden rounded-[28px] border border-slate-200 bg-slate-50 shadow-sm"
+                  >
+                    <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
+                      <div>
+                        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-700">Option {slot + 1}</p>
+                        <p className="text-sm text-slate-500">Generating blueprint variation</p>
+                      </div>
+                      <Loader2 className="h-4 w-4 animate-spin text-slate-500" />
+                    </div>
+                    <div className="aspect-square bg-[linear-gradient(135deg,rgba(241,245,249,0.95),rgba(255,255,255,1))] p-4">
+                      <div className="flex h-full w-full items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white">
+                        <div className="text-center">
+                          <Loader2 className="mx-auto h-8 w-8 animate-spin text-cyan-600" />
+                          <p className="mt-3 text-sm font-medium text-slate-500">Rendering plan layout</p>
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                ))}
+              </div>
+            ) : layouts.length === 0 ? (
               <div className="grid min-h-[520px] place-items-center rounded-[28px] border border-dashed border-slate-300 bg-[linear-gradient(135deg,rgba(226,232,240,0.45),rgba(248,250,252,0.8))] p-8 text-center">
                 <div className="max-w-md">
                   <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-[28px] bg-slate-900 text-white shadow-lg">
@@ -226,7 +255,7 @@ export default function LayoutGenerator() {
                         transition={{ duration: 0.35, delay: index * 0.08 + 0.1 }}
                         src={layout}
                         alt={`Generated layout option ${index + 1}`}
-                        className="aspect-square w-full rounded-2xl border border-slate-200 object-cover shadow-sm"
+                        className="aspect-square w-full rounded-2xl border border-slate-200 bg-white object-contain shadow-sm"
                       />
                     </div>
                   </motion.div>
